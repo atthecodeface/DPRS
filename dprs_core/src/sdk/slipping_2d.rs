@@ -381,15 +381,7 @@ impl<GM: GrowthModel<Cell2D>> std::fmt::Display for Lattice2D<GM> {
         for (y, l) in self.lattice.chunks_exact(self.lattice_n_x).enumerate() {
             let mut s = String::new();
             for c in l {
-                if c.is_sliding() {
-                    s.push('▣')
-                } else if c.is_stressed() {
-                    s.push('▪')
-                } else if c.is_uncompressed() {
-                    s.push('▢')
-                } else {
-                    s.push('.')
-                }
+                s.push(c.as_char());
             }
             writeln!(fmt, "{y:3} : {s}")?;
         }
@@ -399,6 +391,12 @@ impl<GM: GrowthModel<Cell2D>> std::fmt::Display for Lattice2D<GM> {
 
 /// Lattice model methods.
 impl<GM: GrowthModel<Cell2D>> Lattice2D<GM> {
+    pub fn lattice_mut(&mut self) -> &mut [Cell2D] {
+        &mut self.lattice
+    }
+    pub fn model_mut(&mut self) -> &mut GM {
+        &mut self.growth_model
+    }
     /// Compute the cell index of a given (x, y) coordinate.
     fn i_cell(&self, x: usize, y: usize) -> usize {
         x + self.lattice_n_x * y
@@ -437,7 +435,7 @@ impl<GM: GrowthModel<Cell2D>> Lattice2D<GM> {
 
     /// Cell values triple-tripled across (x-1:x+1, y-1:y+1).
     fn cell_nbrhood(&self, x: usize, y: usize) -> CellNbrhood2D {
-        CellNbrhood2D::new(&self.lattice, self.lattice_n_x, x - 1, y - 1, self.slip)
+        CellNbrhood2D::new(&self.lattice, self.lattice_n_x, x, y, self.slip)
     }
 
     /// Check (x,y) coordinate is within lattice bounds.
@@ -498,17 +496,17 @@ impl<GM: GrowthModel<Cell2D>> Lattice2D<GM> {
     pub fn update_row<R: Rng>(&self, rng: &mut R, y: usize, row: &mut [Cell2D]) {
         let row_span = self.lattice_n_x - 2;
 
-        let Some(mut lattice_window) =
+        let Some(mut lattice_row) =
             RowIterator2D::new(&self.lattice, self.lattice_n_x, y, self.slip)
         else {
             return;
         };
 
-        for cell in row.iter_mut().skip(1).take(row_span) {
+        for cell in row.iter_mut().take(row_span) {
             *cell = self
                 .growth_model
-                .update_state(self.iteration, rng, lattice_window.nbrhood());
-            if !lattice_window.next() {
+                .update_state(self.iteration, rng, lattice_row.nbrhood());
+            if !lattice_row.next() {
                 break;
             }
         }

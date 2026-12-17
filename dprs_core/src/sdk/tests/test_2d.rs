@@ -1,3 +1,5 @@
+use crate::{EvolvableLattice, Parameters, sdk::GrowthModel};
+
 use super::{Cell2D, CellNbrhood2D, Lattice2D, RowIterator2D};
 
 fn check_nbrhoods(lattice: &[Cell2D], slip: f64, x_y_nbrhoods: &[(usize, usize, usize)]) {
@@ -154,4 +156,82 @@ fn row_iter_2d() {
         assert_eq!(iter.nbrhood(), &CellNbrhood2D::new(&lattice, 5, 3, 2, slip));
         assert!(!iter.next());
     }
+}
+
+#[derive(Debug)]
+pub struct TestModel {
+    p_1: f64,
+    p_2: f64,
+    slip: f64,
+}
+impl GrowthModel<Cell2D> for TestModel {
+    fn create_from_parameters(parameters: &Parameters) -> Result<Self, ()> {
+        let p_1 = parameters.p_1;
+        let p_2 = parameters.p_2;
+        let slip = 0.0;
+        Ok(Self { p_1, p_2, slip })
+    }
+    // If cell is stressed then stay stressed with p_1
+    // If >1 nbrs are stressed then become stressed with p_2
+    // If fractional nbrs are stressed then become stressed with p_2*fract?
+    fn update_state<R: rand::Rng>(
+        &self,
+        iteration: usize,
+        rng: &mut R,
+        nbrhood: &CellNbrhood2D,
+    ) -> Cell2D {
+        let slip = self.slip;
+        let shall_be_stressed = {
+            let uniform_variate: f64 = rng.random();
+            let n_stressed = nbrhood.total_stressed_nbrs_of_slip(slip);
+            let are_some_nbrs_occupied = n_stressed >= 1.0;
+            let is_here_occupied = nbrhood.cells()[4].is_stressed();
+            if is_here_occupied && (uniform_variate < self.p_1) {
+                true
+            } else if n_stressed >= 1.0 && (uniform_variate < self.p_2) {
+                true
+            } else if n_stressed > 0.0 && (uniform_variate < self.p_2 * n_stressed) {
+                true
+            } else {
+                false
+            }
+        };
+        if shall_be_stressed {
+            Cell2D::STRESSED
+        } else {
+            Cell2D::default()
+        }
+    }
+}
+
+use rand::{RngExt, SeedableRng, rngs::ChaCha8Rng};
+
+#[test]
+fn test_lattice() {
+    let mut parameters = Parameters::default();
+    parameters.do_edge_buffering = true;
+    parameters.topology_x = crate::Topology::Periodic;
+    parameters.n_x = 80;
+    parameters.n_y = 10;
+    parameters.p_1 = 0.5;
+    parameters.p_2 = 0.2;
+
+    let mut lm = Lattice2D::<TestModel>::create_from_parameters(&parameters).unwrap();
+    lm.lattice_mut()[440] = Cell2D::STRESSED;
+    lm.apply_axial_topologies();
+    lm.apply_boundary_conditions();
+    println!("{lm}");
+    let mut rng = ChaCha8Rng::seed_from_u64(parameters.random_seed as u64);
+    lm.next_iteration_serial(&mut rng);
+    lm.apply_axial_topologies();
+    lm.apply_boundary_conditions();
+    println!("{lm}");
+    for _ in 0..1000 {
+        lm.model_mut().slip += 0.01;
+        lm.next_iteration_serial(&mut rng);
+        lm.apply_axial_topologies();
+        lm.apply_boundary_conditions();
+    }
+    println!("{lm}");
+    assert!(false);
 }
